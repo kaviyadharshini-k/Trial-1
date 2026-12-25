@@ -12,6 +12,9 @@
   const resetBtn = document.getElementById("reset-btn");
   const stateBadge = document.getElementById("state-badge");
   const bellBadge = document.getElementById("bell-badge");
+  const puzzleSlotsEl = document.getElementById("puzzle-slots");
+  const puzzleTimerEl = document.getElementById("puzzle-timer");
+  const puzzleBannerEl = document.getElementById("puzzle-banner");
 
   // Logical coordinate system (scales smoothly with CSS aspect ratio)
   const WORLD = {
@@ -39,6 +42,18 @@
     mist: [],
     ripples: [],
     bellParticles: [],
+  };
+
+  // --- Musical Chord Puzzle State (C Major: C4, E4, G4 within 4 seconds) ---
+  const puzzle = {
+    name: "C Major",
+    target: ["C4", "E4", "G4"],
+    windowSeconds: 4.0,
+    activated: [],
+    timeLeft: 4.0,
+    active: false,
+    solved: false,
+    bannerTimer: 0,
   };
 
   // --- Input State ---
@@ -240,6 +255,117 @@
     game.activeBellVoices[bell.id] = { osc, overtone, gain };
   }
 
+  function updatePuzzleHUD() {
+    if (puzzleSlotsEl) {
+      const slots = puzzle.target.map((n) => (puzzle.activated.includes(n) ? n : "_"));
+      puzzleSlotsEl.textContent = `[ ${slots.join(" · ")} ]`;
+    }
+    if (puzzleTimerEl) {
+      puzzleTimerEl.textContent = puzzle.solved
+        ? "DONE"
+        : `${puzzle.timeLeft.toFixed(1)}s`;
+    }
+  }
+
+  function showPuzzleBanner(text, type, duration = 2.6) {
+    if (!puzzleBannerEl) return;
+    puzzleBannerEl.textContent = text;
+    puzzleBannerEl.className = `puzzle-banner show ${type}`;
+    puzzle.bannerTimer = duration;
+  }
+
+  function resetPuzzleAttempt(keepSolved = false) {
+    if (keepSolved && puzzle.solved) return;
+    puzzle.activated = [];
+    puzzle.timeLeft = puzzle.windowSeconds;
+    puzzle.active = false;
+    puzzle.solved = false;
+    updatePuzzleHUD();
+  }
+
+  function playErrorTone() {
+    if (game.muted) return;
+    const ctxAudio = ensureAudio();
+    if (!ctxAudio) return;
+    const now = ctxAudio.currentTime;
+    const osc = ctxAudio.createOscillator();
+    const gain = ctxAudio.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.linearRampToValueAtTime(128, now + 0.25);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.32);
+    osc.connect(gain);
+    gain.connect(game.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.34);
+  }
+
+  function playChordSuccess() {
+    if (game.muted) return;
+    const ctxAudio = ensureAudio();
+    if (!ctxAudio) return;
+    const now = ctxAudio.currentTime;
+    [261.63, 329.63, 392.0, 523.25].forEach((freq, i) => {
+      const osc = ctxAudio.createOscillator();
+      const gain = ctxAudio.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + i * 0.06);
+      gain.gain.setValueAtTime(0.001, now + i * 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.06 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 2.1);
+      osc.connect(gain);
+      gain.connect(game.masterGain);
+      osc.start(now + i * 0.06);
+      osc.stop(now + 2.2);
+    });
+  }
+
+  function registerBellForPuzzle(bell) {
+    if (puzzle.solved) return;
+
+    // Start the 4-second chord window on the first bell rung
+    if (!puzzle.active) {
+      puzzle.active = true;
+      puzzle.timeLeft = puzzle.windowSeconds;
+    }
+
+    if (!puzzle.target.includes(bell.label)) {
+      showPuzzleBanner(`Wrong note (${bell.label}) — try C4, E4, G4!`, "error", 2.2);
+      playErrorTone();
+      resetPuzzleAttempt();
+      return;
+    }
+
+    if (!puzzle.activated.includes(bell.label)) {
+      puzzle.activated.push(bell.label);
+    }
+
+    updatePuzzleHUD();
+
+    if (puzzle.activated.length === puzzle.target.length) {
+      puzzle.solved = true;
+      puzzle.active = false;
+      showPuzzleBanner("C Major Chord Complete! The lighthouse resonates!", "success", 3.5);
+      playChordSuccess();
+      for (const b of bells) {
+        if (puzzle.target.includes(b.label)) {
+          b.ring = 1;
+          game.ripples.push({
+            x: b.x,
+            y: b.y,
+            r: b.r,
+            maxR: 185,
+            alpha: 1,
+            color: "#5fd1c9",
+          });
+        }
+      }
+      updatePuzzleHUD();
+    }
+  }
+
   function ringBell(bell, index) {
     const nowMs = performance.now();
     if (nowMs - bell.lastRing < 180) return; // Anti-spam cooldown
@@ -252,6 +378,7 @@
 
     bell.ring = 1;
     playBellTone(bell);
+    registerBellForPuzzle(bell);
     game.ripples.push({
       x: bell.x,
       y: bell.y,
@@ -468,6 +595,24 @@
     // Bells decay
     for (const bell of bells) {
       if (bell.ring > 0) bell.ring = Math.max(0, bell.ring - dt * 1.4);
+    }
+
+    // Musical chord puzzle 4-second countdown & banner fade
+    if (puzzle.active && !puzzle.solved) {
+      puzzle.timeLeft -= dt;
+      if (puzzle.timeLeft <= 0) {
+        showPuzzleBanner("Time expired! Try the C Major chord again.", "error", 2.2);
+        playErrorTone();
+        resetPuzzleAttempt();
+      } else {
+        updatePuzzleHUD();
+      }
+    }
+    if (puzzle.bannerTimer > 0) {
+      puzzle.bannerTimer -= dt;
+      if (puzzle.bannerTimer <= 0 && puzzleBannerEl) {
+        puzzleBannerEl.classList.remove("show");
+      }
     }
 
     // Acoustic ripples
@@ -874,6 +1019,7 @@
       const dist = Math.hypot(bell.x - px, bell.y - py);
       const isNear = dist < 115;
       const isSelected = idx === game.selectedBellIndex;
+      const isActivated = puzzle.activated.includes(bell.label);
       const sway = Math.sin(game.time * 26) * bell.ring * 0.28;
 
       // Ornate iron & brass belfry post
@@ -892,15 +1038,18 @@
       ctx.translate(bell.x, bell.y - 12);
       ctx.rotate(sway);
 
-      // Glow when ringing, selected, or near
-      if (bell.ring > 0.02 || isNear || isSelected) {
-        const g = ctx.createRadialGradient(0, 12, 4, 0, 12, 48);
-        g.addColorStop(0, bell.color);
+      // Glow when ringing, selected, near, or correctly activated for the chord
+      if (bell.ring > 0.02 || isNear || isSelected || isActivated) {
+        const g = ctx.createRadialGradient(0, 12, 4, 0, 12, isActivated ? 58 : 48);
+        g.addColorStop(0, isActivated ? "#5fd1c9" : bell.color);
         g.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.globalAlpha = Math.max(bell.ring * 0.7, isNear ? 0.28 : isSelected ? 0.2 : 0);
+        ctx.globalAlpha = Math.max(
+          bell.ring * 0.7,
+          isActivated ? 0.55 : isNear ? 0.28 : isSelected ? 0.2 : 0
+        );
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(0, 12, 48, 0, Math.PI * 2);
+        ctx.arc(0, 12, isActivated ? 58 : 48, 0, Math.PI * 2);
         ctx.fill();
         ctx.globalAlpha = 1;
       }
@@ -1123,5 +1272,6 @@
   initEnvironment();
   resetPlayer();
   updateBellBadge();
+  updatePuzzleHUD();
   requestAnimationFrame(loop);
 })();

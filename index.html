@@ -23,6 +23,12 @@
 
     <main class="canvas-frame">
       <canvas id="gameCanvas" width="1280" height="720" aria-label="Fresnel Carillon game canvas"></canvas>
+      <div class="puzzle-hud" id="puzzle-hud" aria-live="polite">
+        <span class="puzzle-title">Chord: C Major</span>
+        <span class="puzzle-slots" id="puzzle-slots">[ _ &middot; _ &middot; _ ]</span>
+        <span class="puzzle-timer" id="puzzle-timer">4.0s</span>
+      </div>
+      <div class="puzzle-banner" id="puzzle-banner" aria-live="assertive"></div>
       <div class="controls-hint">
         <span><kbd>A</kbd> <kbd>D</kbd> or <kbd>&larr;</kbd> <kbd>&rarr;</kbd> Move</span>
         <span><kbd>Space</kbd> Jump</span>

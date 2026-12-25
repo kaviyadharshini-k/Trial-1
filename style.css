@@ -139,6 +139,72 @@ button:active {
   pointer-events: none;
 }
 
+.puzzle-hud {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  background: rgba(5, 11, 20, 0.74);
+  border: 1px solid var(--border-brass);
+  font-size: 0.8rem;
+  color: var(--text-main);
+  pointer-events: none;
+}
+
+.puzzle-title {
+  color: var(--accent-gold);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.puzzle-slots {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--accent-teal);
+  letter-spacing: 0.05em;
+}
+
+.puzzle-timer {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: #f4d99b;
+  min-width: 38px;
+  text-align: right;
+}
+
+.puzzle-banner {
+  position: absolute;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  border-radius: 999px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+.puzzle-banner.show {
+  opacity: 1;
+}
+
+.puzzle-banner.success {
+  background: rgba(95, 209, 201, 0.92);
+  color: #05201f;
+  box-shadow: 0 0 24px rgba(95, 209, 201, 0.45);
+}
+
+.puzzle-banner.error {
+  background: rgba(232, 108, 92, 0.92);
+  color: #240805;
+  box-shadow: 0 0 20px rgba(232, 108, 92, 0.4);
+}
+
 kbd {
   display: inline-block;
   padding: 1px 6px;
