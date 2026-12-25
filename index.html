@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fresnel Carillon</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="game-shell">
+    <header class="hud-top">
+      <div class="title-block">
+        <h1>Fresnel Carillon</h1>
+        <p class="subtitle">Phase 1 &middot; Coastal Lighthouse Foundation</p>
+      </div>
+      <div class="hud-controls">
+        <span class="badge" id="state-badge">PLAYING</span>
+        <button id="mute-btn" type="button" title="Toggle Bell Audio">Sound: On</button>
+        <button id="reset-btn" type="button" title="Reset Player Position">Reset</button>
+      </div>
+    </header>
+
+    <main class="canvas-frame">
+      <canvas id="gameCanvas" width="1280" height="720" aria-label="Fresnel Carillon game canvas"></canvas>
+      <div class="controls-hint">
+        <span><kbd>A</kbd> <kbd>D</kbd> or <kbd>&larr;</kbd> <kbd>&rarr;</kbd> Move</span>
+        <span><kbd>W</kbd> / <kbd>&uarr;</kbd> / <kbd>Space</kbd> Jump</span>
+        <span><kbd>E</kbd> Ring Nearby Bell</span>
+      </div>
+    </main>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>

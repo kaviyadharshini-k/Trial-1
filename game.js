@@ -1,0 +1,720 @@
+/**
+ * Fresnel Carillon — Phase 1: Project Foundation
+ * A mysterious coastal lighthouse action-puzzle game built around
+ * tuned bells, musical chords, and Fresnel light beams.
+ */
+
+(() => {
+  const canvas = document.getElementById("gameCanvas");
+  const ctx = canvas.getContext("2d");
+
+  const muteBtn = document.getElementById("mute-btn");
+  const resetBtn = document.getElementById("reset-btn");
+  const stateBadge = document.getElementById("state-badge");
+
+  // Logical coordinate system (scales smoothly with CSS aspect ratio)
+  const WORLD = {
+    width: 1280,
+    height: 720,
+    gravity: 1650,
+    groundY: 575,
+  };
+
+  // --- Main Game State ---
+  const game = {
+    state: "PLAYING", // MENU | PLAYING | PAUSED
+    time: 0,
+    lastFrame: 0,
+    muted: false,
+    audioCtx: null,
+    beamAngle: 0,
+    stars: [],
+    mist: [],
+    ripples: [],
+    bellParticles: [],
+  };
+
+  // --- Input State ---
+  const input = {
+    left: false,
+    right: false,
+    jumpPressed: false,
+    interactPressed: false,
+  };
+
+  // --- Level Geometry (coastal stone terrace & cliff path) ---
+  const platforms = [
+    { x: 0, y: WORLD.groundY, w: 1280, h: 145, type: "cliff" },
+    { x: 360, y: 495, w: 170, h: 22, type: "stone" },
+    { x: 590, y: 430, w: 150, h: 22, type: "stone" },
+    { x: 800, y: 495, w: 160, h: 22, type: "stone" },
+  ];
+
+  // --- Tuned Lighthouse Bells (scaffolding for musical chord puzzles) ---
+  const bells = [
+    { id: "bell-c", label: "C4", freq: 261.63, x: 445, y: 448, r: 16, ring: 0, color: "#f5c975" },
+    { id: "bell-e", label: "E4", freq: 329.63, x: 665, y: 383, r: 16, ring: 0, color: "#7ce8d8" },
+    { id: "bell-g", label: "G4", freq: 392.0, x: 880, y: 448, r: 16, ring: 0, color: "#a5c4ff" },
+  ];
+
+  // --- Player Character (The Lighthouse Keeper) ---
+  const player = {
+    x: 240,
+    y: WORLD.groundY - 58,
+    w: 32,
+    h: 58,
+    vx: 0,
+    vy: 0,
+    speed: 310,
+    jumpForce: 640,
+    onGround: false,
+    facing: 1, // 1 right, -1 left
+    walkPhase: 0,
+    bobOffset: 0,
+  };
+
+  function initEnvironment() {
+    game.stars = Array.from({ length: 85 }, (_, i) => ({
+      x: (i * 197.3) % WORLD.width,
+      y: (i * 89.7) % (WORLD.height * 0.52),
+      size: 0.8 + (i % 3) * 0.7,
+      twinkleSpeed: 1.2 + (i % 5) * 0.45,
+      phase: i * 0.9,
+    }));
+
+    game.mist = Array.from({ length: 6 }, (_, i) => ({
+      x: i * 260,
+      y: 500 + (i % 3) * 24,
+      w: 340 + (i % 2) * 120,
+      h: 48,
+      speed: 14 + (i % 3) * 6,
+      alpha: 0.08 + (i % 2) * 0.05,
+    }));
+  }
+
+  function resetPlayer() {
+    player.x = 240;
+    player.y = WORLD.groundY - player.h;
+    player.vx = 0;
+    player.vy = 0;
+    player.onGround = true;
+    player.facing = 1;
+  }
+
+  // --- Simple Web Audio Bell Chime ---
+  function playBellTone(freq) {
+    if (game.muted) return;
+    if (!game.audioCtx) {
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContext) return;
+      game.audioCtx = new AudioContext();
+    }
+    if (game.audioCtx.state === "suspended") {
+      game.audioCtx.resume();
+    }
+
+    const now = game.audioCtx.currentTime;
+    const osc = game.audioCtx.createOscillator();
+    const overtone = game.audioCtx.createOscillator();
+    const gain = game.audioCtx.createGain();
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freq, now);
+
+    overtone.type = "triangle";
+    overtone.frequency.setValueAtTime(freq * 2.0, now);
+
+    const overtoneGain = game.audioCtx.createGain();
+    overtoneGain.gain.setValueAtTime(0.18, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.28, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.8);
+
+    osc.connect(gain);
+    overtone.connect(overtoneGain);
+    overtoneGain.connect(gain);
+    gain.connect(game.audioCtx.destination);
+
+    osc.start(now);
+    overtone.start(now);
+    osc.stop(now + 1.9);
+    overtone.stop(now + 1.9);
+  }
+
+  function ringBell(bell) {
+    bell.ring = 1;
+    playBellTone(bell.freq);
+    game.ripples.push({
+      x: bell.x,
+      y: bell.y,
+      r: bell.r,
+      maxR: 130,
+      alpha: 0.9,
+      color: bell.color,
+    });
+    for (let i = 0; i < 8; i++) {
+      const angle = (Math.PI * 2 * i) / 8 + Math.random() * 0.25;
+      game.bellParticles.push({
+        x: bell.x,
+        y: bell.y,
+        vx: Math.cos(angle) * (50 + Math.random() * 55),
+        vy: Math.sin(angle) * (50 + Math.random() * 55) - 20,
+        life: 0.75 + Math.random() * 0.35,
+        maxLife: 1.0,
+        color: bell.color,
+      });
+    }
+  }
+
+  // --- Input Listeners ---
+  window.addEventListener("keydown", (e) => {
+    const code = e.code;
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+      e.preventDefault();
+    }
+    if (code === "ArrowLeft" || code === "KeyA") input.left = true;
+    if (code === "ArrowRight" || code === "KeyD") input.right = true;
+    if (code === "ArrowUp" || code === "KeyW" || code === "Space") input.jumpPressed = true;
+    if (code === "KeyE") input.interactPressed = true;
+  });
+
+  window.addEventListener("keyup", (e) => {
+    const code = e.code;
+    if (code === "ArrowLeft" || code === "KeyA") input.left = false;
+    if (code === "ArrowRight" || code === "KeyD") input.right = false;
+  });
+
+  muteBtn.addEventListener("click", () => {
+    game.muted = !game.muted;
+    muteBtn.textContent = game.muted ? "Sound: Off" : "Sound: On";
+  });
+
+  resetBtn.addEventListener("click", () => {
+    resetPlayer();
+  });
+
+  // --- Update Loop ---
+  function update(dt) {
+    game.time += dt;
+    game.beamAngle = Math.sin(game.time * 0.42) * 0.28;
+
+    // Update drifting mist
+    for (const m of game.mist) {
+      m.x += m.speed * dt;
+      if (m.x - m.w > WORLD.width) m.x = -m.w;
+    }
+
+    // Player horizontal movement
+    let moveDir = 0;
+    if (input.left) moveDir -= 1;
+    if (input.right) moveDir += 1;
+
+    player.vx = moveDir * player.speed;
+    if (moveDir !== 0) {
+      player.facing = moveDir;
+      player.walkPhase += dt * 10;
+    } else {
+      player.walkPhase *= 0.85;
+    }
+    player.bobOffset = Math.sin(game.time * 2.8) * 1.6;
+
+    // Jump
+    if (input.jumpPressed && player.onGround) {
+      player.vy = -player.jumpForce;
+      player.onGround = false;
+    }
+    input.jumpPressed = false;
+
+    // Interact with nearest bell
+    if (input.interactPressed) {
+      const px = player.x + player.w / 2;
+      const py = player.y + player.h / 2;
+      let closest = null;
+      let bestDist = 110;
+      for (const bell of bells) {
+        const d = Math.hypot(bell.x - px, bell.y - py);
+        if (d < bestDist) {
+          bestDist = d;
+          closest = bell;
+        }
+      }
+      if (closest) ringBell(closest);
+    }
+    input.interactPressed = false;
+
+    // Gravity & position integration
+    const prevBottom = player.y + player.h;
+    player.vy += WORLD.gravity * dt;
+    player.x += player.vx * dt;
+    player.y += player.vy * dt;
+
+    // Keep within screen bounds
+    if (player.x < 12) player.x = 12;
+    if (player.x + player.w > WORLD.width - 12) player.x = WORLD.width - 12 - player.w;
+
+    // Platform collisions (top-surface landing)
+    player.onGround = false;
+    for (const p of platforms) {
+      const overlapX = player.x + player.w > p.x + 4 && player.x < p.x + p.w - 4;
+      const landing =
+        player.vy >= 0 &&
+        prevBottom <= p.y + 10 &&
+        player.y + player.h >= p.y;
+      if (overlapX && landing) {
+        player.y = p.y - player.h;
+        player.vy = 0;
+        player.onGround = true;
+      }
+    }
+
+    // Bells decay
+    for (const bell of bells) {
+      if (bell.ring > 0) bell.ring = Math.max(0, bell.ring - dt * 1.4);
+    }
+
+    // Acoustic ripples
+    for (let i = game.ripples.length - 1; i >= 0; i--) {
+      const r = game.ripples[i];
+      r.r += 165 * dt;
+      r.alpha = Math.max(0, 1 - r.r / r.maxR);
+      if (r.r >= r.maxR) game.ripples.splice(i, 1);
+    }
+
+    // Bell spark particles
+    for (let i = game.bellParticles.length - 1; i >= 0; i--) {
+      const pt = game.bellParticles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.vy += 80 * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) game.bellParticles.splice(i, 1);
+    }
+
+    stateBadge.textContent = game.state;
+  }
+
+  // --- Rendering ---
+  function drawSkyAndMoon() {
+    const sky = ctx.createLinearGradient(0, 0, 0, WORLD.height * 0.72);
+    sky.addColorStop(0, "#050b16");
+    sky.addColorStop(0.45, "#0d2038");
+    sky.addColorStop(0.78, "#1b3a59");
+    sky.addColorStop(1, "#35516d");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, WORLD.width, WORLD.height);
+
+    // Subtle twilight horizon glow
+    const horizonGlow = ctx.createRadialGradient(1040, 440, 30, 1040, 440, 420);
+    horizonGlow.addColorStop(0, "rgba(245, 198, 120, 0.24)");
+    horizonGlow.addColorStop(0.5, "rgba(95, 209, 201, 0.08)");
+    horizonGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = horizonGlow;
+    ctx.fillRect(0, 0, WORLD.width, WORLD.height);
+
+    // Twinkling stars
+    for (const s of game.stars) {
+      const twinkle = 0.45 + 0.55 * Math.sin(game.time * s.twinkleSpeed + s.phase);
+      ctx.fillStyle = `rgba(235, 244, 255, ${twinkle.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Moon with soft halo
+    const moonX = 210;
+    const moonY = 128;
+    const halo = ctx.createRadialGradient(moonX, moonY, 18, moonX, moonY, 110);
+    halo.addColorStop(0, "rgba(245, 236, 205, 0.35)");
+    halo.addColorStop(1, "rgba(245, 236, 205, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, 110, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#f4ebd0";
+    ctx.beginPath();
+    ctx.arc(moonX, moonY, 28, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawOcean() {
+    const seaTop = 455;
+    const seaGrad = ctx.createLinearGradient(0, seaTop, 0, WORLD.groundY);
+    seaGrad.addColorStop(0, "#10283d");
+    seaGrad.addColorStop(0.5, "#0b1e30");
+    seaGrad.addColorStop(1, "#071320");
+    ctx.fillStyle = seaGrad;
+    ctx.fillRect(0, seaTop, WORLD.width, WORLD.groundY - seaTop + 20);
+
+    // Moonlight reflection shimmer on water
+    for (let i = 0; i < 10; i++) {
+      const y = seaTop + 10 + i * 11;
+      const sway = Math.sin(game.time * 1.4 + i) * 18;
+      const width = 95 - i * 4;
+      ctx.fillStyle = `rgba(244, 235, 208, ${(0.22 - i * 0.016).toFixed(3)})`;
+      ctx.fillRect(210 - width / 2 + sway, y, width, 2);
+    }
+
+    // Gentle wave crests
+    ctx.strokeStyle = "rgba(124, 208, 224, 0.18)";
+    ctx.lineWidth = 2;
+    for (let row = 0; row < 4; row++) {
+      const baseY = seaTop + 18 + row * 28;
+      ctx.beginPath();
+      for (let x = 0; x <= WORLD.width; x += 24) {
+        const y = baseY + Math.sin(x * 0.018 + game.time * (1.1 + row * 0.25) + row) * 4;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  function drawLighthouse() {
+    const baseX = 1040;
+    const baseY = WORLD.groundY;
+
+    // Distant rocky headland behind the tower
+    ctx.fillStyle = "#0e1a28";
+    ctx.beginPath();
+    ctx.moveTo(910, baseY);
+    ctx.quadraticCurveTo(960, 495, 1040, 488);
+    ctx.quadraticCurveTo(1160, 485, 1280, 520);
+    ctx.lineTo(1280, baseY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sweeping Fresnel light beam (behind/around lantern)
+    const lanternX = baseX;
+    const lanternY = 230;
+    ctx.save();
+    ctx.translate(lanternX, lanternY);
+    ctx.rotate(game.beamAngle);
+
+    // Leftward sweeping beam across the stage
+    const beamGrad = ctx.createLinearGradient(0, 0, -980, 0);
+    beamGrad.addColorStop(0, "rgba(255, 224, 150, 0.42)");
+    beamGrad.addColorStop(0.35, "rgba(255, 214, 122, 0.15)");
+    beamGrad.addColorStop(1, "rgba(255, 214, 122, 0)");
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.lineTo(-980, -175);
+    ctx.lineTo(-980, 140);
+    ctx.lineTo(0, 14);
+    ctx.closePath();
+    ctx.fill();
+
+    // Faint rightward back-beam
+    const backBeam = ctx.createLinearGradient(0, 0, 260, 0);
+    backBeam.addColorStop(0, "rgba(255, 224, 150, 0.22)");
+    backBeam.addColorStop(1, "rgba(255, 224, 150, 0)");
+    ctx.fillStyle = backBeam;
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.lineTo(260, -52);
+    ctx.lineTo(260, 52);
+    ctx.lineTo(0, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    // Stone tower silhouette with subtle stripes
+    const towerGrad = ctx.createLinearGradient(baseX - 48, 0, baseX + 48, 0);
+    towerGrad.addColorStop(0, "#1c2a3a");
+    towerGrad.addColorStop(0.55, "#34485c");
+    towerGrad.addColorStop(1, "#16212e");
+    ctx.fillStyle = towerGrad;
+    ctx.beginPath();
+    ctx.moveTo(baseX - 48, baseY);
+    ctx.lineTo(baseX - 28, 255);
+    ctx.lineTo(baseX + 28, 255);
+    ctx.lineTo(baseX + 48, baseY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Painted lighthouse bands
+    ctx.fillStyle = "rgba(186, 86, 68, 0.55)";
+    ctx.beginPath();
+    ctx.moveTo(baseX - 37, 405);
+    ctx.lineTo(baseX - 32, 340);
+    ctx.lineTo(baseX + 32, 340);
+    ctx.lineTo(baseX + 37, 405);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(baseX - 44, 515);
+    ctx.lineTo(baseX - 40, 460);
+    ctx.lineTo(baseX + 40, 460);
+    ctx.lineTo(baseX + 44, 515);
+    ctx.closePath();
+    ctx.fill();
+
+    // Warm tower windows
+    ctx.fillStyle = "#f5c975";
+    ctx.fillRect(baseX - 4, 305, 8, 16);
+    ctx.fillRect(baseX - 4, 422, 8, 16);
+
+    // Gallery railing & lantern room
+    ctx.fillStyle = "#182430";
+    ctx.fillRect(baseX - 38, 248, 76, 8);
+    ctx.fillStyle = "#ffe6a6";
+    ctx.fillRect(baseX - 20, 212, 40, 36);
+
+    // Fresnel lens core glow
+    const lensGlow = ctx.createRadialGradient(lanternX, lanternY, 4, lanternX, lanternY, 68);
+    lensGlow.addColorStop(0, "rgba(255, 248, 214, 0.95)");
+    lensGlow.addColorStop(0.35, "rgba(245, 201, 117, 0.48)");
+    lensGlow.addColorStop(1, "rgba(245, 201, 117, 0)");
+    ctx.fillStyle = lensGlow;
+    ctx.beginPath();
+    ctx.arc(lanternX, lanternY, 68, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dome roof & lightning finial
+    ctx.fillStyle = "#121c28";
+    ctx.beginPath();
+    ctx.arc(baseX, 212, 24, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(baseX - 2, 174, 4, 16);
+  }
+
+  function drawMist() {
+    for (const m of game.mist) {
+      const grad = ctx.createRadialGradient(m.x, m.y, 10, m.x, m.y, m.w * 0.5);
+      grad.addColorStop(0, `rgba(190, 220, 238, ${m.alpha})`);
+      grad.addColorStop(1, "rgba(190, 220, 238, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(m.x - m.w * 0.5, m.y - m.h, m.w, m.h * 2);
+    }
+  }
+
+  function drawPlatforms() {
+    for (const p of platforms) {
+      if (p.type === "cliff") {
+        const grad = ctx.createLinearGradient(0, p.y, 0, WORLD.height);
+        grad.addColorStop(0, "#243547");
+        grad.addColorStop(0.18, "#162230");
+        grad.addColorStop(1, "#090f17");
+        ctx.fillStyle = grad;
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+
+        // Stone rim highlight
+        ctx.fillStyle = "#4b627a";
+        ctx.fillRect(p.x, p.y, p.w, 6);
+        ctx.fillStyle = "rgba(245, 201, 117, 0.16)";
+        ctx.fillRect(p.x, p.y, p.w, 2);
+      } else {
+        // Floating coastal stone ledge
+        ctx.fillStyle = "#223344";
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+        ctx.fillStyle = "#4d6780";
+        ctx.fillRect(p.x, p.y, p.w, 4);
+        ctx.strokeStyle = "rgba(245, 201, 117, 0.25)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
+      }
+    }
+  }
+
+  function drawBells() {
+    const px = player.x + player.w / 2;
+    const py = player.y + player.h / 2;
+
+    for (const bell of bells) {
+      const dist = Math.hypot(bell.x - px, bell.y - py);
+      const isNear = dist < 110;
+      const sway = Math.sin(game.time * 26) * bell.ring * 0.25;
+
+      // Support post
+      ctx.strokeStyle = "rgba(180, 198, 214, 0.45)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(bell.x, bell.y - 16);
+      ctx.lineTo(bell.x, bell.y + 47);
+      ctx.stroke();
+
+      ctx.save();
+      ctx.translate(bell.x, bell.y - 12);
+      ctx.rotate(sway);
+
+      // Glow when ringing or near
+      if (bell.ring > 0.02 || isNear) {
+        const g = ctx.createRadialGradient(0, 12, 4, 0, 12, 42);
+        g.addColorStop(0, bell.color);
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.globalAlpha = Math.max(bell.ring * 0.65, isNear ? 0.25 : 0);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 12, 42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      // Bell silhouette
+      ctx.fillStyle = bell.color;
+      ctx.beginPath();
+      ctx.moveTo(-11, 22);
+      ctx.quadraticCurveTo(-10, 0, 0, 0);
+      ctx.quadraticCurveTo(10, 0, 11, 22);
+      ctx.lineTo(14, 26);
+      ctx.lineTo(-14, 26);
+      ctx.closePath();
+      ctx.fill();
+
+      // Clapper
+      ctx.fillStyle = "#182230";
+      ctx.beginPath();
+      ctx.arc(0, 27, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Musical note label
+      ctx.font = "600 12px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = isNear ? "#ffffff" : "rgba(220, 232, 245, 0.72)";
+      ctx.fillText(isNear ? `[E] ${bell.label}` : bell.label, bell.x, bell.y - 26);
+    }
+  }
+
+  function drawRipplesAndParticles() {
+    for (const r of game.ripples) {
+      ctx.save();
+      ctx.strokeStyle = r.color;
+      ctx.globalAlpha = r.alpha * 0.75;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const pt of game.bellParticles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawPlayer() {
+    const cx = player.x + player.w / 2;
+    const baseY = player.y + player.h;
+    const bob = player.onGround ? player.bobOffset : 0;
+    const stride = Math.sin(player.walkPhase) * (Math.abs(player.vx) > 5 ? 6 : 0);
+
+    // Ground shadow
+    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+    ctx.beginPath();
+    ctx.ellipse(cx, baseY + 1, 16, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(cx, player.y + bob);
+    ctx.scale(player.facing, 1);
+
+    // Legs
+    ctx.strokeStyle = "#16202d";
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-5, 42);
+    ctx.lineTo(-5 + stride, 56);
+    ctx.moveTo(5, 42);
+    ctx.lineTo(5 - stride, 56);
+    ctx.stroke();
+
+    // Keeper's coastal cloak
+    ctx.fillStyle = "#2b4e63";
+    ctx.beginPath();
+    ctx.moveTo(-12, 18);
+    ctx.lineTo(12, 18);
+    ctx.lineTo(16, 44);
+    ctx.lineTo(-16, 44);
+    ctx.closePath();
+    ctx.fill();
+
+    // Brass scarf / trim
+    ctx.fillStyle = "#d9a650";
+    ctx.fillRect(-10, 16, 20, 4);
+
+    // Head
+    ctx.fillStyle = "#e8d5c0";
+    ctx.beginPath();
+    ctx.arc(0, 10, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rain hood / keeper cap
+    ctx.fillStyle = "#1b3344";
+    ctx.beginPath();
+    ctx.arc(-1, 8, 9.5, Math.PI * 0.9, Math.PI * 2.05);
+    ctx.closePath();
+    ctx.fill();
+
+    // Eye
+    ctx.fillStyle = "#121a24";
+    ctx.beginPath();
+    ctx.arc(4, 9.5, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Handheld brass lantern
+    const lanternX = 18;
+    const lanternY = 30;
+    const glow = ctx.createRadialGradient(lanternX, lanternY, 2, lanternX, lanternY, 54);
+    glow.addColorStop(0, "rgba(255, 224, 140, 0.55)");
+    glow.addColorStop(1, "rgba(255, 224, 140, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(lanternX, lanternY, 54, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Arm holding lantern
+    ctx.strokeStyle = "#2b4e63";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(6, 22);
+    ctx.lineTo(16, 25);
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffe59e";
+    ctx.fillRect(lanternX - 4, lanternY - 5, 8, 10);
+    ctx.strokeStyle = "#8c6525";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(lanternX - 4, lanternY - 5, 8, 10);
+
+    ctx.restore();
+  }
+
+  function render() {
+    drawSkyAndMoon();
+    drawOcean();
+    drawLighthouse();
+    drawMist();
+    drawPlatforms();
+    drawBells();
+    drawRipplesAndParticles();
+    drawPlayer();
+  }
+
+  // --- Main Game Loop ---
+  function loop(timestamp) {
+    if (!game.lastFrame) game.lastFrame = timestamp;
+    const dt = Math.min(0.05, (timestamp - game.lastFrame) / 1000);
+    game.lastFrame = timestamp;
+
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // --- Bootstrap ---
+  initEnvironment();
+  resetPlayer();
+  requestAnimationFrame(loop);
+})();

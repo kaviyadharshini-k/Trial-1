@@ -1,0 +1,146 @@
+:root {
+  --bg-deep: #060d18;
+  --bg-panel: rgba(11, 22, 38, 0.82);
+  --border-brass: rgba(235, 193, 118, 0.35);
+  --text-main: #eef2f6;
+  --text-muted: #9eb0c7;
+  --accent-gold: #f5c975;
+  --accent-teal: #5fd1c9;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 15%, #12263f 0%, var(--bg-deep) 75%);
+  color: var(--text-main);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+.game-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 18px 16px;
+  gap: 10px;
+}
+
+.hud-top {
+  width: min(1280px, 100%);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-brass);
+  border-radius: 10px;
+  backdrop-filter: blur(8px);
+}
+
+.title-block h1 {
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-gold);
+}
+
+.subtitle {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
+.hud-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: #062120;
+  background: var(--accent-teal);
+}
+
+button {
+  appearance: none;
+  background: rgba(245, 201, 117, 0.14);
+  color: var(--text-main);
+  border: 1px solid var(--border-brass);
+  border-radius: 6px;
+  padding: 5px 11px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.18s ease, transform 0.12s ease;
+}
+
+button:hover {
+  background: rgba(245, 201, 117, 0.28);
+}
+
+button:active {
+  transform: translateY(1px);
+}
+
+.canvas-frame {
+  position: relative;
+  width: min(1280px, 100%);
+  aspect-ratio: 16 / 9;
+  max-height: calc(100vh - 96px);
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border-brass);
+  box-shadow:
+    0 20px 60px rgba(0, 0, 0, 0.6),
+    0 0 40px rgba(245, 201, 117, 0.08);
+}
+
+#gameCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #081220;
+}
+
+.controls-hint {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(5, 11, 20, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.72rem;
+  color: var(--accent-gold);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(245, 201, 117, 0.35);
+  border-radius: 4px;
+}
