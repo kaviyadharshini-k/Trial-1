@@ -38,7 +38,8 @@
   const input = {
     left: false,
     right: false,
-    jumpPressed: false,
+    jumpHeld: false,
+    jumpBuffer: 0,
     interactPressed: false,
   };
 
@@ -65,12 +66,23 @@
     h: 58,
     vx: 0,
     vy: 0,
-    speed: 310,
-    jumpForce: 640,
+    speed: 320,
+    accelGround: 2400,
+    decelGround: 2600,
+    accelAir: 1500,
+    decelAir: 650,
+    jumpForce: 660,
+    maxFallSpeed: 980,
     onGround: false,
+    wasOnGround: false,
+    coyoteTimer: 0,
     facing: 1, // 1 right, -1 left
     walkPhase: 0,
     bobOffset: 0,
+    scaleX: 1,
+    scaleY: 1,
+    scarfWave: 0,
+    dust: [],
   };
 
   function initEnvironment() {
@@ -98,7 +110,26 @@
     player.vx = 0;
     player.vy = 0;
     player.onGround = true;
+    player.wasOnGround = true;
+    player.coyoteTimer = 0.12;
     player.facing = 1;
+    player.scaleX = 1;
+    player.scaleY = 1;
+    player.dust = [];
+  }
+
+  function spawnDust(x, y, count = 5) {
+    for (let i = 0; i < count; i++) {
+      player.dust.push({
+        x: x + (Math.random() - 0.5) * 18,
+        y: y - 2,
+        vx: (Math.random() - 0.5) * 85,
+        vy: -18 - Math.random() * 45,
+        r: 2.5 + Math.random() * 3,
+        life: 0.32 + Math.random() * 0.2,
+        maxLife: 0.5,
+      });
+    }
   }
 
   // --- Simple Web Audio Bell Chime ---
@@ -175,7 +206,10 @@
     }
     if (code === "ArrowLeft" || code === "KeyA") input.left = true;
     if (code === "ArrowRight" || code === "KeyD") input.right = true;
-    if (code === "ArrowUp" || code === "KeyW" || code === "Space") input.jumpPressed = true;
+    if (code === "ArrowUp" || code === "KeyW" || code === "Space") {
+      if (!e.repeat) input.jumpBuffer = 0.12;
+      input.jumpHeld = true;
+    }
     if (code === "KeyE") input.interactPressed = true;
   });
 
@@ -183,6 +217,11 @@
     const code = e.code;
     if (code === "ArrowLeft" || code === "KeyA") input.left = false;
     if (code === "ArrowRight" || code === "KeyD") input.right = false;
+    if (code === "ArrowUp" || code === "KeyW" || code === "Space") {
+      input.jumpHeld = false;
+      // Variable jump height: soften upward velocity on early release
+      if (player.vy < -240) player.vy *= 0.55;
+    }
   });
 
   muteBtn.addEventListener("click", () => {
@@ -205,26 +244,52 @@
       if (m.x - m.w > WORLD.width) m.x = -m.w;
     }
 
-    // Player horizontal movement
+    // Player horizontal movement with smooth acceleration & friction
     let moveDir = 0;
     if (input.left) moveDir -= 1;
     if (input.right) moveDir += 1;
 
-    player.vx = moveDir * player.speed;
+    const targetVx = moveDir * player.speed;
+    const accel = player.onGround
+      ? moveDir !== 0 ? player.accelGround : player.decelGround
+      : moveDir !== 0 ? player.accelAir : player.decelAir;
+
+    if (player.vx < targetVx) {
+      player.vx = Math.min(targetVx, player.vx + accel * dt);
+    } else if (player.vx > targetVx) {
+      player.vx = Math.max(targetVx, player.vx - accel * dt);
+    }
+
     if (moveDir !== 0) {
       player.facing = moveDir;
-      player.walkPhase += dt * 10;
+      if (player.onGround) {
+        player.walkPhase += dt * (8 + Math.abs(player.vx) / 70);
+      }
     } else {
-      player.walkPhase *= 0.85;
+      player.walkPhase *= 0.82;
     }
     player.bobOffset = Math.sin(game.time * 2.8) * 1.6;
+    player.scarfWave += dt * (4 + Math.abs(player.vx) * 0.025);
 
-    // Jump
-    if (input.jumpPressed && player.onGround) {
+    // Coyote time & jump buffer
+    if (player.onGround) {
+      player.coyoteTimer = 0.12;
+    } else {
+      player.coyoteTimer = Math.max(0, player.coyoteTimer - dt);
+    }
+    if (input.jumpBuffer > 0) {
+      input.jumpBuffer = Math.max(0, input.jumpBuffer - dt);
+    }
+
+    if (input.jumpBuffer > 0 && player.coyoteTimer > 0) {
       player.vy = -player.jumpForce;
       player.onGround = false;
+      player.coyoteTimer = 0;
+      input.jumpBuffer = 0;
+      player.scaleX = 0.82;
+      player.scaleY = 1.18;
+      spawnDust(player.x + player.w / 2, player.y + player.h, 5);
     }
-    input.jumpPressed = false;
 
     // Interact with nearest bell
     if (input.interactPressed) {
@@ -243,29 +308,57 @@
     }
     input.interactPressed = false;
 
-    // Gravity & position integration
+    // Gravity & position integration (with gentle apex feel & capped fall speed)
     const prevBottom = player.y + player.h;
-    player.vy += WORLD.gravity * dt;
+    const gravityScale = !player.onGround && Math.abs(player.vy) < 110 ? 0.85 : 1.0;
+    player.vy = Math.min(player.maxFallSpeed, player.vy + WORLD.gravity * gravityScale * dt);
     player.x += player.vx * dt;
     player.y += player.vy * dt;
 
-    // Keep within screen bounds
-    if (player.x < 12) player.x = 12;
-    if (player.x + player.w > WORLD.width - 12) player.x = WORLD.width - 12 - player.w;
+    // Keep within screen boundaries
+    if (player.x < 12) {
+      player.x = 12;
+      player.vx = 0;
+    }
+    if (player.x + player.w > WORLD.width - 12) {
+      player.x = WORLD.width - 12 - player.w;
+      player.vx = 0;
+    }
 
     // Platform collisions (top-surface landing)
+    player.wasOnGround = player.onGround;
     player.onGround = false;
     for (const p of platforms) {
       const overlapX = player.x + player.w > p.x + 4 && player.x < p.x + p.w - 4;
       const landing =
         player.vy >= 0 &&
-        prevBottom <= p.y + 10 &&
+        prevBottom <= p.y + 12 &&
         player.y + player.h >= p.y;
       if (overlapX && landing) {
+        const impact = player.vy;
         player.y = p.y - player.h;
         player.vy = 0;
         player.onGround = true;
+        if (!player.wasOnGround && impact > 220) {
+          player.scaleX = 1.18;
+          player.scaleY = 0.84;
+          spawnDust(player.x + player.w / 2, p.y, 6);
+        }
       }
+    }
+
+    // Relax squash-and-stretch back to neutral
+    player.scaleX += (1 - player.scaleX) * Math.min(1, dt * 14);
+    player.scaleY += (1 - player.scaleY) * Math.min(1, dt * 14);
+
+    // Update footstep/landing dust
+    for (let i = player.dust.length - 1; i >= 0; i--) {
+      const d = player.dust[i];
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.vy += 90 * dt;
+      d.life -= dt;
+      if (d.life <= 0) player.dust.splice(i, 1);
     }
 
     // Bells decay
@@ -607,42 +700,89 @@
     const cx = player.x + player.w / 2;
     const baseY = player.y + player.h;
     const bob = player.onGround ? player.bobOffset : 0;
-    const stride = Math.sin(player.walkPhase) * (Math.abs(player.vx) > 5 ? 6 : 0);
+    const moving = Math.abs(player.vx) > 8;
+    const stride = player.onGround
+      ? Math.sin(player.walkPhase) * (moving ? 7 : 0)
+      : player.vy < 0 ? 5 : -4;
+    const flicker = 0.92 + Math.sin(game.time * 18) * 0.08;
+
+    // Footstep & landing dust puffs
+    for (const d of player.dust) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, (d.life / d.maxLife) * 0.45);
+      ctx.fillStyle = "#c9dce8";
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     // Ground shadow
+    const shadowScale = player.onGround ? 1 : 0.72;
     ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
     ctx.beginPath();
-    ctx.ellipse(cx, baseY + 1, 16, 4.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, baseY + 1, 16 * shadowScale, 4.5 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
+    // Anchor squash-and-stretch at the player's feet
     ctx.save();
-    ctx.translate(cx, player.y + bob);
-    ctx.scale(player.facing, 1);
+    ctx.translate(cx, baseY + bob);
+    ctx.scale(player.facing * player.scaleX, player.scaleY);
+    ctx.translate(0, -player.h);
 
-    // Legs
+    // Flowing coastal scarf trailing behind
+    const scarfLift = Math.sin(player.scarfWave) * 3.5;
+    const scarfStretch = Math.min(18, Math.abs(player.vx) * 0.045);
+    ctx.strokeStyle = "#d9a650";
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-6, 19);
+    ctx.quadraticCurveTo(
+      -15 - scarfStretch * 0.5,
+      20 + scarfLift * 0.5,
+      -20 - scarfStretch,
+      24 + scarfLift - player.vy * 0.012
+    );
+    ctx.stroke();
+
+    // Legs with boots
     ctx.strokeStyle = "#16202d";
     ctx.lineWidth = 5;
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(-5, 42);
-    ctx.lineTo(-5 + stride, 56);
+    ctx.lineTo(-5 + stride, 55);
     ctx.moveTo(5, 42);
-    ctx.lineTo(5 - stride, 56);
+    ctx.lineTo(5 - stride, 55);
     ctx.stroke();
 
-    // Keeper's coastal cloak
-    ctx.fillStyle = "#2b4e63";
+    // Keeper's layered fantasy cloak
+    const cloakGrad = ctx.createLinearGradient(-16, 18, 16, 46);
+    cloakGrad.addColorStop(0, "#315b73");
+    cloakGrad.addColorStop(1, "#1e3a4d");
+    ctx.fillStyle = cloakGrad;
     ctx.beginPath();
     ctx.moveTo(-12, 18);
     ctx.lineTo(12, 18);
-    ctx.lineTo(16, 44);
-    ctx.lineTo(-16, 44);
+    ctx.lineTo(17, 45);
+    ctx.lineTo(-17 - (moving ? 2 : 0), 45);
     ctx.closePath();
     ctx.fill();
 
-    // Brass scarf / trim
-    ctx.fillStyle = "#d9a650";
+    // Subtle brass hem trim & clasp sigil
+    ctx.strokeStyle = "rgba(245, 201, 117, 0.72)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-16, 44);
+    ctx.lineTo(16, 44);
+    ctx.stroke();
+
+    ctx.fillStyle = "#f5c975";
     ctx.fillRect(-10, 16, 20, 4);
+    ctx.beginPath();
+    ctx.arc(3, 21, 2.4, 0, Math.PI * 2);
+    ctx.fill();
 
     // Head
     ctx.fillStyle = "#e8d5c0";
@@ -650,10 +790,11 @@
     ctx.arc(0, 10, 9, 0, Math.PI * 2);
     ctx.fill();
 
-    // Rain hood / keeper cap
+    // Fantasy rain hood / keeper cap
     ctx.fillStyle = "#1b3344";
     ctx.beginPath();
-    ctx.arc(-1, 8, 9.5, Math.PI * 0.9, Math.PI * 2.05);
+    ctx.arc(-1, 8, 9.8, Math.PI * 0.85, Math.PI * 2.08);
+    ctx.lineTo(-11, 14);
     ctx.closePath();
     ctx.fill();
 
@@ -663,15 +804,15 @@
     ctx.arc(4, 9.5, 1.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Handheld brass lantern
+    // Handheld brass lantern (raises slightly while jumping)
     const lanternX = 18;
-    const lanternY = 30;
-    const glow = ctx.createRadialGradient(lanternX, lanternY, 2, lanternX, lanternY, 54);
-    glow.addColorStop(0, "rgba(255, 224, 140, 0.55)");
+    const lanternY = player.onGround ? 30 : 25;
+    const glow = ctx.createRadialGradient(lanternX, lanternY, 2, lanternX, lanternY, 58 * flicker);
+    glow.addColorStop(0, "rgba(255, 224, 140, 0.58)");
     glow.addColorStop(1, "rgba(255, 224, 140, 0)");
     ctx.fillStyle = glow;
     ctx.beginPath();
-    ctx.arc(lanternX, lanternY, 54, 0, Math.PI * 2);
+    ctx.arc(lanternX, lanternY, 58 * flicker, 0, Math.PI * 2);
     ctx.fill();
 
     // Arm holding lantern
@@ -679,7 +820,7 @@
     ctx.lineWidth = 4;
     ctx.beginPath();
     ctx.moveTo(6, 22);
-    ctx.lineTo(16, 25);
+    ctx.lineTo(16, lanternY - 4);
     ctx.stroke();
 
     ctx.fillStyle = "#ffe59e";
