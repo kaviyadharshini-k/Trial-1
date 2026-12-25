@@ -29,6 +29,9 @@
     audioCtx: null,
     beamAngle: 0,
     stars: [],
+    clouds: [],
+    birds: [],
+    motes: [],
     mist: [],
     ripples: [],
     bellParticles: [],
@@ -101,6 +104,32 @@
       h: 48,
       speed: 14 + (i % 3) * 6,
       alpha: 0.08 + (i % 2) * 0.05,
+    }));
+
+    game.clouds = Array.from({ length: 5 }, (_, i) => ({
+      x: i * 310 + 60,
+      y: 95 + (i % 3) * 48,
+      w: 220 + (i % 2) * 90,
+      h: 34 + (i % 3) * 10,
+      speed: 6 + (i % 3) * 3,
+      alpha: 0.1 + (i % 2) * 0.05,
+    }));
+
+    game.birds = Array.from({ length: 4 }, (_, i) => ({
+      x: 200 + i * 290,
+      y: 165 + (i % 2) * 55,
+      speed: 22 + (i % 3) * 8,
+      wingPhase: i * 1.4,
+      scale: 0.75 + (i % 2) * 0.25,
+    }));
+
+    game.motes = Array.from({ length: 24 }, (_, i) => ({
+      x: (i * 173) % WORLD.width,
+      y: 260 + (i * 97) % 300,
+      r: 1.1 + (i % 3) * 0.65,
+      speedY: -5 - (i % 4) * 2.5,
+      drift: (i % 2 === 0 ? 1 : -1) * (6 + (i % 3) * 3),
+      phase: i * 0.8,
     }));
   }
 
@@ -242,6 +271,25 @@
     for (const m of game.mist) {
       m.x += m.speed * dt;
       if (m.x - m.w > WORLD.width) m.x = -m.w;
+    }
+
+    // Update atmospheric clouds, distant seabirds, and glowing coastal motes
+    for (const c of game.clouds) {
+      c.x += c.speed * dt;
+      if (c.x - c.w > WORLD.width) c.x = -c.w;
+    }
+    for (const b of game.birds) {
+      b.x += b.speed * dt;
+      b.wingPhase += dt * 4.5;
+      if (b.x > WORLD.width + 40) b.x = -40;
+    }
+    for (const mo of game.motes) {
+      mo.y += mo.speedY * dt;
+      mo.x += Math.sin(game.time * 0.9 + mo.phase) * mo.drift * dt;
+      if (mo.y < 180) {
+        mo.y = WORLD.groundY - 10;
+        mo.x = Math.random() * WORLD.width;
+      }
     }
 
     // Player horizontal movement with smooth acceleration & friction
@@ -429,6 +477,68 @@
     ctx.beginPath();
     ctx.arc(moonX, moonY, 28, 0, Math.PI * 2);
     ctx.fill();
+
+    // Soft drifting clouds
+    for (const c of game.clouds) {
+      ctx.save();
+      ctx.fillStyle = `rgba(180, 206, 232, ${c.alpha})`;
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, c.w * 0.5, c.h * 0.55, 0, 0, Math.PI * 2);
+      ctx.ellipse(c.x - c.w * 0.24, c.y + 6, c.w * 0.3, c.h * 0.42, 0, 0, Math.PI * 2);
+      ctx.ellipse(c.x + c.w * 0.26, c.y + 8, c.w * 0.28, c.h * 0.38, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Distant silhouetted seabirds
+    ctx.strokeStyle = "rgba(18, 32, 48, 0.72)";
+    ctx.lineWidth = 1.6;
+    for (const b of game.birds) {
+      const flap = Math.sin(b.wingPhase) * 4 * b.scale;
+      const span = 8 * b.scale;
+      ctx.beginPath();
+      ctx.moveTo(b.x - span, b.y + flap);
+      ctx.quadraticCurveTo(b.x - span * 0.45, b.y - 3 * b.scale, b.x, b.y);
+      ctx.quadraticCurveTo(b.x + span * 0.45, b.y - 3 * b.scale, b.x + span, b.y + flap);
+      ctx.stroke();
+    }
+  }
+
+  function drawDistantMountains() {
+    // Far hazy mountain range
+    ctx.fillStyle = "#162d44";
+    ctx.beginPath();
+    ctx.moveTo(0, 462);
+    ctx.lineTo(110, 412);
+    ctx.lineTo(240, 438);
+    ctx.lineTo(390, 382);
+    ctx.lineTo(540, 430);
+    ctx.lineTo(710, 395);
+    ctx.lineTo(860, 440);
+    ctx.lineTo(990, 405);
+    ctx.lineTo(1150, 435);
+    ctx.lineTo(1280, 408);
+    ctx.lineTo(1280, 468);
+    ctx.lineTo(0, 468);
+    ctx.closePath();
+    ctx.fill();
+
+    // Closer coastal ridge with subtle mist separation
+    ctx.fillStyle = "#102134";
+    ctx.beginPath();
+    ctx.moveTo(0, 468);
+    ctx.lineTo(160, 432);
+    ctx.lineTo(310, 452);
+    ctx.lineTo(485, 422);
+    ctx.lineTo(660, 454);
+    ctx.lineTo(830, 430);
+    ctx.lineTo(1000, 458);
+    ctx.lineTo(1180, 436);
+    ctx.lineTo(1280, 456);
+    ctx.lineTo(1280, 474);
+    ctx.lineTo(0, 474);
+    ctx.closePath();
+    ctx.fill();
   }
 
   function drawOcean() {
@@ -450,7 +560,7 @@
     }
 
     // Gentle wave crests
-    ctx.strokeStyle = "rgba(124, 208, 224, 0.18)";
+    ctx.strokeStyle = "rgba(124, 208, 224, 0.22)";
     ctx.lineWidth = 2;
     for (let row = 0; row < 4; row++) {
       const baseY = seaTop + 18 + row * 28;
@@ -462,6 +572,17 @@
       }
       ctx.stroke();
     }
+
+    // Shoreline sea-foam shimmer
+    ctx.strokeStyle = "rgba(210, 238, 248, 0.28)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x = 0; x <= WORLD.width; x += 20) {
+      const y = WORLD.groundY - 4 + Math.sin(x * 0.032 + game.time * 2.2) * 2.5;
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
   }
 
   function drawLighthouse() {
@@ -545,16 +666,57 @@
     ctx.closePath();
     ctx.fill();
 
-    // Warm tower windows
+    // Warm tower windows & arched base doorway
     ctx.fillStyle = "#f5c975";
     ctx.fillRect(baseX - 4, 305, 8, 16);
     ctx.fillRect(baseX - 4, 422, 8, 16);
-
-    // Gallery railing & lantern room
     ctx.fillStyle = "#182430";
-    ctx.fillRect(baseX - 38, 248, 76, 8);
+    ctx.beginPath();
+    ctx.arc(baseX, WORLD.groundY - 26, 11, Math.PI, 0);
+    ctx.lineTo(baseX + 11, WORLD.groundY);
+    ctx.lineTo(baseX - 11, WORLD.groundY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "rgba(245, 201, 117, 0.55)";
+    ctx.fillRect(baseX - 2, WORLD.groundY - 20, 4, 8);
+
+    // Subtle stone masonry lines
+    ctx.strokeStyle = "rgba(10, 18, 28, 0.28)";
+    ctx.lineWidth = 1;
+    for (let y = 278; y < baseY - 30; y += 28) {
+      const halfW = 28 + ((y - 255) / (baseY - 255)) * 20;
+      ctx.beginPath();
+      ctx.moveTo(baseX - halfW + 2, y);
+      ctx.lineTo(baseX + halfW - 2, y);
+      ctx.stroke();
+    }
+
+    // Gallery railing with balusters & lantern room
+    ctx.fillStyle = "#182430";
+    ctx.fillRect(baseX - 40, 248, 80, 8);
+    ctx.strokeStyle = "#2b3d4f";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(baseX - 38, 238);
+    ctx.lineTo(baseX + 38, 238);
+    for (let rx = -34; rx <= 34; rx += 11) {
+      ctx.moveTo(baseX + rx, 238);
+      ctx.lineTo(baseX + rx, 248);
+    }
+    ctx.stroke();
+
     ctx.fillStyle = "#ffe6a6";
     ctx.fillRect(baseX - 20, 212, 40, 36);
+    // Glass pane mullions
+    ctx.strokeStyle = "rgba(24, 36, 48, 0.65)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(baseX - 20, 212, 40, 36);
+    ctx.beginPath();
+    ctx.moveTo(baseX - 7, 212);
+    ctx.lineTo(baseX - 7, 248);
+    ctx.moveTo(baseX + 7, 212);
+    ctx.lineTo(baseX + 7, 248);
+    ctx.stroke();
 
     // Fresnel lens core glow
     const lensGlow = ctx.createRadialGradient(lanternX, lanternY, 4, lanternX, lanternY, 68);
@@ -585,6 +747,19 @@
     }
   }
 
+  function drawMotes() {
+    for (const mo of game.motes) {
+      const pulse = 0.25 + 0.45 * Math.sin(game.time * 2.2 + mo.phase);
+      ctx.save();
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = "#f7df9d";
+      ctx.beginPath();
+      ctx.arc(mo.x, mo.y, mo.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   function drawPlatforms() {
     for (const p of platforms) {
       if (p.type === "cliff") {
@@ -595,18 +770,40 @@
         ctx.fillStyle = grad;
         ctx.fillRect(p.x, p.y, p.w, p.h);
 
+        // Coastal stone blocks across the cliff terrace
+        ctx.strokeStyle = "rgba(8, 14, 22, 0.42)";
+        ctx.lineWidth = 1.5;
+        for (let bx = 0; bx < p.w; bx += 64) {
+          ctx.beginPath();
+          ctx.moveTo(bx, p.y + 6);
+          ctx.lineTo(bx, p.y + 34);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(0, p.y + 34);
+        ctx.lineTo(p.w, p.y + 34);
+        ctx.stroke();
+
         // Stone rim highlight
         ctx.fillStyle = "#4b627a";
         ctx.fillRect(p.x, p.y, p.w, 6);
-        ctx.fillStyle = "rgba(245, 201, 117, 0.16)";
+        ctx.fillStyle = "rgba(245, 201, 117, 0.2)";
         ctx.fillRect(p.x, p.y, p.w, 2);
       } else {
-        // Floating coastal stone ledge
-        ctx.fillStyle = "#223344";
+        // Carved coastal stone ledge with moss tufts & brass trim
+        const ledgeGrad = ctx.createLinearGradient(0, p.y, 0, p.y + p.h);
+        ledgeGrad.addColorStop(0, "#2a3e52");
+        ledgeGrad.addColorStop(1, "#182635");
+        ctx.fillStyle = ledgeGrad;
         ctx.fillRect(p.x, p.y, p.w, p.h);
+
         ctx.fillStyle = "#4d6780";
         ctx.fillRect(p.x, p.y, p.w, 4);
-        ctx.strokeStyle = "rgba(245, 201, 117, 0.25)";
+        ctx.fillStyle = "rgba(79, 138, 118, 0.48)";
+        ctx.fillRect(p.x + 12, p.y + 2, 26, 3);
+        ctx.fillRect(p.x + p.w - 42, p.y + 2, 22, 3);
+
+        ctx.strokeStyle = "rgba(245, 201, 117, 0.3)";
         ctx.lineWidth = 1;
         ctx.strokeRect(p.x + 0.5, p.y + 0.5, p.w - 1, p.h - 1);
       }
@@ -834,9 +1031,11 @@
 
   function render() {
     drawSkyAndMoon();
+    drawDistantMountains();
     drawOcean();
     drawLighthouse();
     drawMist();
+    drawMotes();
     drawPlatforms();
     drawBells();
     drawRipplesAndParticles();
