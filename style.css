@@ -77,6 +77,11 @@ body {
   background: var(--accent-teal);
 }
 
+.bell-badge {
+  color: #201505;
+  background: var(--accent-gold);
+}
+
 button {
   appearance: none;
   background: rgba(245, 201, 117, 0.14);

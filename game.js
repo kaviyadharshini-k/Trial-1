@@ -11,6 +11,7 @@
   const muteBtn = document.getElementById("mute-btn");
   const resetBtn = document.getElementById("reset-btn");
   const stateBadge = document.getElementById("state-badge");
+  const bellBadge = document.getElementById("bell-badge");
 
   // Logical coordinate system (scales smoothly with CSS aspect ratio)
   const WORLD = {
@@ -27,6 +28,9 @@
     lastFrame: 0,
     muted: false,
     audioCtx: null,
+    masterGain: null,
+    activeBellVoices: {},
+    selectedBellIndex: 0,
     beamAngle: 0,
     stars: [],
     clouds: [],
@@ -54,11 +58,13 @@
     { x: 800, y: 495, w: 160, h: 22, type: "stone" },
   ];
 
-  // --- Tuned Lighthouse Bells (scaffolding for musical chord puzzles) ---
+  // --- Tuned Lighthouse Bells (5-note foundation for musical chord puzzles) ---
   const bells = [
-    { id: "bell-c", label: "C4", freq: 261.63, x: 445, y: 448, r: 16, ring: 0, color: "#f5c975" },
-    { id: "bell-e", label: "E4", freq: 329.63, x: 665, y: 383, r: 16, ring: 0, color: "#7ce8d8" },
-    { id: "bell-g", label: "G4", freq: 392.0, x: 880, y: 448, r: 16, ring: 0, color: "#a5c4ff" },
+    { id: "bell-c", key: "1", label: "C4", freq: 261.63, x: 290, y: 528, r: 16, ring: 0, lastRing: 0, color: "#f5c975" },
+    { id: "bell-d", key: "2", label: "D4", freq: 293.66, x: 445, y: 448, r: 16, ring: 0, lastRing: 0, color: "#f4a261" },
+    { id: "bell-e", key: "3", label: "E4", freq: 329.63, x: 665, y: 383, r: 16, ring: 0, lastRing: 0, color: "#7ce8d8" },
+    { id: "bell-g", key: "4", label: "G4", freq: 392.0,  x: 880, y: 448, r: 16, ring: 0, lastRing: 0, color: "#a5c4ff" },
+    { id: "bell-b", key: "5", label: "B4", freq: 493.88, x: 1005, y: 528, r: 16, ring: 0, lastRing: 0, color: "#d8a8ff" },
   ];
 
   // --- Player Character (The Lighthouse Keeper) ---
@@ -161,55 +167,96 @@
     }
   }
 
-  // --- Simple Web Audio Bell Chime ---
-  function playBellTone(freq) {
-    if (game.muted) return;
+  // --- Web Audio Bell Chime with clean voice management ---
+  function ensureAudio() {
     if (!game.audioCtx) {
       const AudioContext = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContext) return;
+      if (!AudioContext) return null;
       game.audioCtx = new AudioContext();
+      game.masterGain = game.audioCtx.createGain();
+      game.masterGain.gain.setValueAtTime(0.65, game.audioCtx.currentTime);
+      game.masterGain.connect(game.audioCtx.destination);
     }
     if (game.audioCtx.state === "suspended") {
       game.audioCtx.resume();
     }
+    return game.audioCtx;
+  }
 
-    const now = game.audioCtx.currentTime;
-    const osc = game.audioCtx.createOscillator();
-    const overtone = game.audioCtx.createOscillator();
-    const gain = game.audioCtx.createGain();
+  function updateBellBadge() {
+    const b = bells[game.selectedBellIndex];
+    if (bellBadge && b) {
+      bellBadge.textContent = `Bell: ${b.label} (${b.freq.toFixed(2)} Hz)`;
+    }
+  }
+
+  function playBellTone(bell) {
+    if (game.muted) return;
+    const ctxAudio = ensureAudio();
+    if (!ctxAudio) return;
+
+    const now = ctxAudio.currentTime;
+
+    // Fade out any previous voice for this same bell to prevent harsh overlap
+    const prev = game.activeBellVoices[bell.id];
+    if (prev) {
+      try {
+        prev.gain.gain.cancelScheduledValues(now);
+        prev.gain.gain.setValueAtTime(Math.max(0.0001, prev.gain.gain.value), now);
+        prev.gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+        prev.osc.stop(now + 0.07);
+        prev.overtone.stop(now + 0.07);
+      } catch (_) {
+        // Voice already stopped
+      }
+    }
+
+    const osc = ctxAudio.createOscillator();
+    const overtone = ctxAudio.createOscillator();
+    const gain = ctxAudio.createGain();
+    const overtoneGain = ctxAudio.createGain();
 
     osc.type = "sine";
-    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.setValueAtTime(bell.freq, now);
 
     overtone.type = "triangle";
-    overtone.frequency.setValueAtTime(freq * 2.0, now);
-
-    const overtoneGain = game.audioCtx.createGain();
-    overtoneGain.gain.setValueAtTime(0.18, now);
+    overtone.frequency.setValueAtTime(bell.freq * 2.0, now);
+    overtoneGain.gain.setValueAtTime(0.16, now);
 
     gain.gain.setValueAtTime(0.001, now);
     gain.gain.exponentialRampToValueAtTime(0.28, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.8);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.85);
 
     osc.connect(gain);
     overtone.connect(overtoneGain);
     overtoneGain.connect(gain);
-    gain.connect(game.audioCtx.destination);
+    gain.connect(game.masterGain);
 
     osc.start(now);
     overtone.start(now);
     osc.stop(now + 1.9);
     overtone.stop(now + 1.9);
+
+    game.activeBellVoices[bell.id] = { osc, overtone, gain };
   }
 
-  function ringBell(bell) {
+  function ringBell(bell, index) {
+    const nowMs = performance.now();
+    if (nowMs - bell.lastRing < 180) return; // Anti-spam cooldown
+    bell.lastRing = nowMs;
+
+    if (typeof index === "number") {
+      game.selectedBellIndex = index;
+      updateBellBadge();
+    }
+
     bell.ring = 1;
-    playBellTone(bell.freq);
+    playBellTone(bell);
     game.ripples.push({
       x: bell.x,
       y: bell.y,
       r: bell.r,
-      maxR: 130,
+      maxR: 135,
       alpha: 0.9,
       color: bell.color,
     });
@@ -240,6 +287,11 @@
       input.jumpHeld = true;
     }
     if (code === "KeyE") input.interactPressed = true;
+    // Number keys 1-5 select & activate individual bells
+    if (["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"].includes(code)) {
+      const idx = parseInt(code.slice(5), 10) - 1;
+      if (bells[idx]) ringBell(bells[idx], idx);
+    }
   });
 
   window.addEventListener("keyup", (e) => {
@@ -339,20 +391,24 @@
       spawnDust(player.x + player.w / 2, player.y + player.h, 5);
     }
 
-    // Interact with nearest bell
+    // Interact with nearest bell or currently selected bell
     if (input.interactPressed) {
       const px = player.x + player.w / 2;
       const py = player.y + player.h / 2;
-      let closest = null;
-      let bestDist = 110;
-      for (const bell of bells) {
+      let closestIdx = -1;
+      let bestDist = 115;
+      bells.forEach((bell, idx) => {
         const d = Math.hypot(bell.x - px, bell.y - py);
         if (d < bestDist) {
           bestDist = d;
-          closest = bell;
+          closestIdx = idx;
         }
+      });
+      if (closestIdx >= 0) {
+        ringBell(bells[closestIdx], closestIdx);
+      } else {
+        ringBell(bells[game.selectedBellIndex], game.selectedBellIndex);
       }
-      if (closest) ringBell(closest);
     }
     input.interactPressed = false;
 
@@ -814,32 +870,37 @@
     const px = player.x + player.w / 2;
     const py = player.y + player.h / 2;
 
-    for (const bell of bells) {
+    bells.forEach((bell, idx) => {
       const dist = Math.hypot(bell.x - px, bell.y - py);
-      const isNear = dist < 110;
-      const sway = Math.sin(game.time * 26) * bell.ring * 0.25;
+      const isNear = dist < 115;
+      const isSelected = idx === game.selectedBellIndex;
+      const sway = Math.sin(game.time * 26) * bell.ring * 0.28;
 
-      // Support post
-      ctx.strokeStyle = "rgba(180, 198, 214, 0.45)";
+      // Ornate iron & brass belfry post
+      ctx.strokeStyle = isSelected ? "rgba(245, 201, 117, 0.75)" : "rgba(180, 198, 214, 0.45)";
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(bell.x, bell.y - 16);
+      ctx.moveTo(bell.x, bell.y - 18);
       ctx.lineTo(bell.x, bell.y + 47);
       ctx.stroke();
+
+      // Crossbar cap
+      ctx.fillStyle = isSelected ? "#f5c975" : "#4b627a";
+      ctx.fillRect(bell.x - 10, bell.y - 19, 20, 4);
 
       ctx.save();
       ctx.translate(bell.x, bell.y - 12);
       ctx.rotate(sway);
 
-      // Glow when ringing or near
-      if (bell.ring > 0.02 || isNear) {
-        const g = ctx.createRadialGradient(0, 12, 4, 0, 12, 42);
+      // Glow when ringing, selected, or near
+      if (bell.ring > 0.02 || isNear || isSelected) {
+        const g = ctx.createRadialGradient(0, 12, 4, 0, 12, 48);
         g.addColorStop(0, bell.color);
         g.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.globalAlpha = Math.max(bell.ring * 0.65, isNear ? 0.25 : 0);
+        ctx.globalAlpha = Math.max(bell.ring * 0.7, isNear ? 0.28 : isSelected ? 0.2 : 0);
         ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(0, 12, 42, 0, Math.PI * 2);
+        ctx.arc(0, 12, 48, 0, Math.PI * 2);
         ctx.fill();
         ctx.globalAlpha = 1;
       }
@@ -855,6 +916,11 @@
       ctx.closePath();
       ctx.fill();
 
+      // Metallic rim highlight
+      ctx.strokeStyle = isSelected ? "#ffffff" : "rgba(255, 255, 255, 0.35)";
+      ctx.lineWidth = isSelected ? 1.8 : 1;
+      ctx.stroke();
+
       // Clapper
       ctx.fillStyle = "#182230";
       ctx.beginPath();
@@ -862,12 +928,12 @@
       ctx.fill();
       ctx.restore();
 
-      // Musical note label
+      // Musical note + key label
       ctx.font = "600 12px 'Segoe UI', sans-serif";
       ctx.textAlign = "center";
-      ctx.fillStyle = isNear ? "#ffffff" : "rgba(220, 232, 245, 0.72)";
-      ctx.fillText(isNear ? `[E] ${bell.label}` : bell.label, bell.x, bell.y - 26);
-    }
+      ctx.fillStyle = isSelected || isNear ? "#ffffff" : "rgba(220, 232, 245, 0.75)";
+      ctx.fillText(`[${bell.key}] ${bell.label}`, bell.x, bell.y - 28);
+    });
   }
 
   function drawRipplesAndParticles() {
@@ -1056,5 +1122,6 @@
   // --- Bootstrap ---
   initEnvironment();
   resetPlayer();
+  updateBellBadge();
   requestAnimationFrame(loop);
 })();
